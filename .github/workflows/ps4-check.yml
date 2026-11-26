@@ -91,6 +91,13 @@ jobs:
           find "$OPENORBIS/lib" -type f \( -name '*.a' -o -name '*.so' \) \
             > /tmp/rng_archives.txt 2>&1 || true
 
+          if [ -f "$OPENORBIS/lib/libSceRandom.so" ]; then
+            llvm-nm -D --defined-only "$OPENORBIS/lib/libSceRandom.so" \
+              > /tmp/rng_libSceRandom_nm.txt 2>&1 || true
+          else
+            echo "libSceRandom.so: ausente" > /tmp/rng_libSceRandom_nm.txt
+          fi
+
           while IFS= read -r f; do
             syms=$(nm -g --defined-only "$f" 2>/dev/null) || \
               syms=$(llvm-nm -g --defined-only "$f" 2>/dev/null) || syms=""
@@ -101,11 +108,14 @@ jobs:
             fi
           done < /tmp/rng_archives.txt
 
+          grep -rn "sceRandomGetRandomNumber" "$OPENORBIS" \
+            > /tmp/rng_sceRandomGetRandomNumber_grep.txt 2>&1 || true
+
           for d in "$OPENORBIS/samples" "$OPENORBIS/docs"; do
             if [ -d "$d" ]; then
               grep -rniE "sceRandom|GetRandomNumber|arc4random|getentropy|getrandom" "$d" \
                 >> /tmp/rng_samples.txt 2>&1 || true
-              grep -rn -B5 -A5 "sceRandomGetRandomNumber" "$d" \
+              grep -rn -B5 -A20 "sceRandomGetRandomNumber" "$d" \
                 >> /tmp/rng_usage.txt 2>&1 || true
             fi
           done
@@ -126,14 +136,24 @@ jobs:
           head -60 /tmp/rng_net_h.txt
           echo "=== LIBS (60) ==="
           head -60 /tmp/rng_libs.txt
+          echo "=== llvm-nm -D --defined-only libSceRandom.so ==="
+          head -80 /tmp/rng_libSceRandom_nm.txt
+          echo "=== grep -rn sceRandomGetRandomNumber OPENORBIS (120) ==="
+          head -120 /tmp/rng_sceRandomGetRandomNumber_grep.txt
           echo "=== SIMBOLOS (60) ==="
           head -60 /tmp/rng_syms.txt
           echo "=== SAMPLES/DOCS (80) ==="
           head -80 /tmp/rng_samples.txt
-          echo "=== sceRandomGetRandomNumber com contexto (100) ==="
-          head -100 /tmp/rng_usage.txt
+          echo "=== sceRandomGetRandomNumber com contexto (120) ==="
+          head -120 /tmp/rng_usage.txt
           echo "=== sys/random.h (60) ==="
           head -60 /tmp/rng_sysrandom.txt
+
+          mkdir -p rng-diag
+          cp /tmp/rng_headers.txt /tmp/rng_random_h.txt /tmp/rng_net_h.txt /tmp/rng_libs.txt \
+             /tmp/rng_libSceRandom_nm.txt /tmp/rng_sceRandomGetRandomNumber_grep.txt \
+             /tmp/rng_syms.txt /tmp/rng_samples.txt /tmp/rng_usage.txt /tmp/rng_sysrandom.txt \
+             rng-diag/ 2>/dev/null || true
 
       - name: Baixar Jansson 2.11
         shell: bash
@@ -208,6 +228,7 @@ jobs:
             readelf-h.txt
             readelf-l.txt
             nm-undef.txt
+            rng-diag/*
 
       - uses: actions/upload-artifact@v4
         if: always()
