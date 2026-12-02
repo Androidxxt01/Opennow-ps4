@@ -1,9 +1,10 @@
 ROOT := $(abspath .)
-OPENORBIS ?= /opt/OpenOrbis-PS4-Toolchain
+OPENORBIS ?= $(if $(OO_PS4_TOOLCHAIN),$(OO_PS4_TOOLCHAIN),/opt/OpenOrbis-PS4-Toolchain)
+LIBCXX_INCLUDE ?= $(OPENORBIS)/include/c++/v1
 CC = clang
 CXX = clang++
 LD := ld.lld
-AR ?= llvm-ar
+AR = llvm-ar
 BUILD_DIR ?= build/ps4-check
 JANSSON_DIR ?= $(CURDIR)/$(BUILD_DIR)/jansson
 JANSSON_SRC_DIR := $(JANSSON_DIR)/src

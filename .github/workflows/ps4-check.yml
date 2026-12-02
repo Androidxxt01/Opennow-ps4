@@ -15,7 +15,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm unzip python3-jinja2 python3-jsonschema curl gcc
+          sudo apt-get install -y clang lld llvm binutils make unzip python3-jinja2 python3-jsonschema curl gcc
 
       - name: Versao do linker
         shell: bash
@@ -272,7 +272,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm unzip python3-jinja2 python3-jsonschema curl gcc
+          sudo apt-get install -y clang lld llvm binutils make unzip python3-jinja2 python3-jsonschema curl gcc
 
       - name: OpenOrbis SDK
         env:
@@ -284,6 +284,10 @@ jobs:
           gh release download -R $R --pattern 'toolchain-llvm-18.tar.gz' --dir /tmp/oo
           cd /tmp/oo && tar xzf toolchain-llvm-18.tar.gz
           OO=$(find /tmp/oo -name errno.h -path '*include*' -print -quit | sed 's|/include/.*||')
+          if [ -z "$OO" ]; then
+            echo "::error::OpenOrbis SDK nao encontrado: errno.h nao localizado"
+            exit 1
+          fi
           echo "OPENORBIS=$OO" >> "$GITHUB_ENV"
           echo "OO_PS4_TOOLCHAIN=$OO" >> "$GITHUB_ENV"
 
@@ -292,6 +296,10 @@ jobs:
         run: |
           set -euo pipefail
           ATOMIC_FILE=$(find /tmp/oo -type f -name atomic -path '*c++*' | head -1)
+          if [ -z "$ATOMIC_FILE" ]; then
+            echo "::error::libc++ ausente no toolchain"
+            exit 1
+          fi
           LIBCXX_INCLUDE=$(dirname "$ATOMIC_FILE")
           echo "LIBCXX_INCLUDE=$LIBCXX_INCLUDE" >> "$GITHUB_ENV"
 
