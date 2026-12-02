@@ -261,7 +261,7 @@ $(ENTROPY_TARGET): $(ENTROPY_MAIN_OBJECT) $(BUILD_DIR)/libmbedtls-check.a $(BUIL
 		-L$(OPENORBIS)/lib \
 		$(OPENORBIS)/lib/crt1.o $(ENTROPY_MAIN_OBJECT) \
 		--start-group $(BUILD_DIR)/libmbedtls-check.a $(BUILD_DIR)/liblibpeer-check.a --end-group \
-		$(OPENORBIS_LIBS) \
+		$(OPENORBIS_LIBS) -lSceRandom \
 		--unresolved-symbols=report-all --error-limit=0 \
 		-o $@
 
