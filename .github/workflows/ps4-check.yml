@@ -12,10 +12,15 @@ jobs:
           submodules: recursive
 
       - name: Dependencias
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm unzip python3-jinja2 python3-jsonschema curl
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm unzip python3-jinja2 python3-jsonschema curl gcc
 
       - name: Versao do linker
+        shell: bash
         run: |
+          set -euo pipefail
           command -v ld.lld
           ld.lld --version
 
@@ -23,6 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           R=OpenOrbis/OpenOrbis-PS4-Toolchain
           echo "Assets da release:"
           gh release view -R $R --json assets -q '.assets[].name'
@@ -37,6 +43,7 @@ jobs:
           done
           OO=$(find /tmp/oo -name errno.h -path '*include*' -print -quit | sed 's|/include/.*||')
           echo "OPENORBIS=$OO" >> "$GITHUB_ENV"
+          echo "OO_PS4_TOOLCHAIN=$OO" >> "$GITHUB_ENV"
           echo "SDK em: $OO"
           if [ -z "$OO" ]; then
             echo "::error::OpenOrbis SDK nao encontrado: errno.h nao localizado"
@@ -47,6 +54,7 @@ jobs:
       - name: Achar libc++
         shell: bash
         run: |
+          set -euo pipefail
           ATOMIC_FILE=$(find /tmp/oo -type f -name atomic -path '*c++*' | head -1)
           echo "Arquivo atomic encontrado: ${ATOMIC_FILE:-nenhum}"
           echo "Diretorios v1:"
@@ -62,9 +70,11 @@ jobs:
           echo "LIBCXX_INCLUDE=$LIBCXX_INCLUDE"
 
       - name: Buscar RNG no SDK
-        continue-on-error: true
         shell: bash
         run: |
+          set -euo pipefail
+          # The probes below are inventory-only: missing optional headers,
+          # libraries, or symbol matches are expected and recorded as empty.
           : > /tmp/rng_headers.txt
           : > /tmp/rng_random_h.txt
           : > /tmp/rng_net_h.txt
@@ -75,6 +85,7 @@ jobs:
           : > /tmp/rng_usage.txt
           : > /tmp/rng_sysrandom.txt
 
+          # Empty grep results are normal: these files are an SDK inventory, not assertions.
           grep -rniE --include='*.h' --exclude-dir='c++' \
             "random|entropy|getentropy|arandom" \
             "$OPENORBIS/include" > /tmp/rng_headers.txt 2>&1 || true
@@ -98,7 +109,15 @@ jobs:
             echo "libSceRandom.so: ausente" > /tmp/rng_libSceRandom_nm.txt
           fi
 
+          if [ -f "$OPENORBIS/lib/libSceSysmodule.so" ]; then
+            llvm-nm -D --defined-only "$OPENORBIS/lib/libSceSysmodule.so" \
+              > /tmp/rng_libSceSysmodule_nm.txt 2>&1
+          else
+            echo "libSceSysmodule.so: ausente" > /tmp/rng_libSceSysmodule_nm.txt
+          fi
+
           while IFS= read -r f; do
+            # Try the host nm, then llvm-nm; archives can contain unsupported formats.
             syms=$(nm -g --defined-only "$f" 2>/dev/null) || \
               syms=$(llvm-nm -g --defined-only "$f" 2>/dev/null) || syms=""
             hits=$(printf '%s\n' "$syms" | grep -iE "random|entropy|arandom" 2>/dev/null || true)
@@ -138,6 +157,8 @@ jobs:
           head -60 /tmp/rng_libs.txt
           echo "=== llvm-nm -D --defined-only libSceRandom.so ==="
           head -80 /tmp/rng_libSceRandom_nm.txt
+          echo "=== llvm-nm -D --defined-only libSceSysmodule.so ==="
+          head -80 /tmp/rng_libSceSysmodule_nm.txt
           echo "=== grep -rn sceRandomGetRandomNumber OPENORBIS (120) ==="
           head -120 /tmp/rng_sceRandomGetRandomNumber_grep.txt
           echo "=== SIMBOLOS (60) ==="
@@ -152,8 +173,9 @@ jobs:
           mkdir -p rng-diag
           cp /tmp/rng_headers.txt /tmp/rng_random_h.txt /tmp/rng_net_h.txt /tmp/rng_libs.txt \
              /tmp/rng_libSceRandom_nm.txt /tmp/rng_sceRandomGetRandomNumber_grep.txt \
+             /tmp/rng_libSceSysmodule_nm.txt \
              /tmp/rng_syms.txt /tmp/rng_samples.txt /tmp/rng_usage.txt /tmp/rng_sysrandom.txt \
-             rng-diag/ 2>/dev/null || true
+             rng-diag/
 
       - name: Baixar Jansson 2.11
         shell: bash
@@ -170,11 +192,10 @@ jobs:
       - name: Check de compilacao
         shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
           make -k -f Makefile.ps4-check OPENORBIS="$OPENORBIS" LIBCXX_INCLUDE="$LIBCXX_INCLUDE" 2>&1 | tee check.log
 
       - name: Teste random_string (host)
-        continue-on-error: false
         shell: bash
         run: |
           set -euo pipefail
@@ -185,7 +206,7 @@ jobs:
       - name: Check de link (simbolos ausentes)
         shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
           command -v ld.lld
           make -k -f Makefile.ps4-check OPENORBIS="$OPENORBIS" LIBCXX_INCLUDE="$LIBCXX_INCLUDE" link 2>&1 | tee link.log
           if grep -Eq 'entry symbol|undefined symbol|undefined reference' link.log; then
@@ -205,7 +226,7 @@ jobs:
           fi
           llvm-readelf -h "$ELF" | tee readelf-h.txt
           llvm-readelf -l "$ELF" | tee readelf-l.txt
-          llvm-nm -D --undefined-only "$ELF" | tee nm-undef.txt || true
+          llvm-nm -D --undefined-only "$ELF" | tee nm-undef.txt
           ENTRY=$(llvm-readelf -h "$ELF" | awk '/Entry point address:/{print $4}')
           TYPE=$(llvm-readelf -h "$ELF" | awk '/Type:/{print $2}')
           echo "entry=$ENTRY type=$TYPE"
@@ -248,22 +269,28 @@ jobs:
           submodules: recursive
 
       - name: Dependencias
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm unzip python3-jinja2 python3-jsonschema curl
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm unzip python3-jinja2 python3-jsonschema curl gcc
 
       - name: OpenOrbis SDK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           R=OpenOrbis/OpenOrbis-PS4-Toolchain
           mkdir -p /tmp/oo
           gh release download -R $R --pattern 'toolchain-llvm-18.tar.gz' --dir /tmp/oo
           cd /tmp/oo && tar xzf toolchain-llvm-18.tar.gz
           OO=$(find /tmp/oo -name errno.h -path '*include*' -print -quit | sed 's|/include/.*||')
           echo "OPENORBIS=$OO" >> "$GITHUB_ENV"
+          echo "OO_PS4_TOOLCHAIN=$OO" >> "$GITHUB_ENV"
 
       - name: Achar libc++
         shell: bash
         run: |
+          set -euo pipefail
           ATOMIC_FILE=$(find /tmp/oo -type f -name atomic -path '*c++*' | head -1)
           LIBCXX_INCLUDE=$(dirname "$ATOMIC_FILE")
           echo "LIBCXX_INCLUDE=$LIBCXX_INCLUDE" >> "$GITHUB_ENV"
@@ -282,6 +309,8 @@ jobs:
 
       - name: Build ELF de entropia
         shell: bash
+        env:
+          OO_PS4_TOOLCHAIN: ${{ env.OPENORBIS }}
         run: |
           set -euo pipefail
           command -v ld.lld
@@ -289,6 +318,8 @@ jobs:
 
       - name: Gerar pkg (NÃO TESTADO em hardware)
         shell: bash
+        env:
+          OO_PS4_TOOLCHAIN: ${{ env.OPENORBIS }}
         run: |
           set -euo pipefail
           ELF=build/ps4-check/ps4-entropy-check
@@ -311,6 +342,10 @@ jobs:
           "$OPENORBIS/bin/linux/create-fself" -in="$ELF" -out="eboot.oelf" --eboot "eboot.bin" --paid 0x3800000000000011
           "$OPENORBIS/bin/linux/create-gp4" -out pkg.gp4 --content-id="$CONTENT_ID" --files "eboot.bin pkg/sce_sys/about/right.sprx pkg/sce_sys/param.sfo pkg/sce_sys/icon0.png"
           "$OPENORBIS/bin/linux/PkgTool.Core" pkg_build pkg.gp4 .
+          PKG=$(find . -maxdepth 1 -type f -name '*.pkg' -print -quit)
+          test -n "$PKG"
+          test -s "$PKG"
+          ls -l "$PKG"
           echo "::warning::PKG gerado, NÃO TESTADO em hardware"
 
       - uses: actions/upload-artifact@v4
@@ -322,4 +357,5 @@ jobs:
             pkg.gp4
             eboot.bin
             entropy.log
+            pkg/sce_sys/param.sfo
           if-no-files-found: warn
